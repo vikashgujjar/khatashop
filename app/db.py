@@ -217,7 +217,7 @@ def column_exists(table: str, column: str) -> bool:
 
 # The app's own tables (ks_...). They are created by deploy/001_khatashop_python_tables.sql.
 APP_TABLES = ("ks_super_admin", "ks_company_modules", "ks_driver_company", "ks_table_area",
-              "ks_kot_note", "ks_kot_ready", "ks_bill_payment", "ks_activity_log")
+              "ks_kot_note", "ks_kot_ready", "ks_bill_payment", "ks_activity_log", "ks_temp_table", "ks_user_access")
 _table_cache: set = set()
 
 

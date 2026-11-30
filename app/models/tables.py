@@ -14,9 +14,13 @@ How table_order columns are used here:
   bill_id     the bill this KOT belongs to once a bill has been printed
   create_bill 1 = included in the bill as last printed, 0 = added/changed after that
 
-Two small tables of our own add what the PHP schema lacks:
+Small tables of our own add what the PHP schema lacks:
   ks_table_area   dining area of each table (AC, Garden, ...)
   ks_kot_note     a kitchen note on a KOT line ("less spicy")
+  ks_temp_table   pickup / delivery orders sent to the kitchen from New Bill: each gets a
+                  temporary table ("Pickup 1") that shows on the Table View while the order is
+                  open and is hidden again (serving_table.active = 0) once it is settled or
+                  cancelled. Hidden ones are reused, and never deleted: old bills point at them.
 """
 from __future__ import annotations
 import logging
@@ -37,6 +41,8 @@ from . import menu_item, part_payment, payment
 log = logging.getLogger("khatashop.models.tables")
 
 DEFAULT_AREA = "Other"
+TEMP_AREAS = {2: "Pickup", 3: "Delivery"}   # bill.order_placement_type -> area / name prefix
+TEMP_TYPES = {"pickup": 2, "delivery": 3}
 NAME_MAX = 20          # serving_table.serving_table_name is varchar(20)
 NOTE_MAX = 120
 MAX_TABLES_AT_ONCE = 100
@@ -71,6 +77,20 @@ def ensure_schema() -> None:
             " note VARCHAR(200) NOT NULL"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         )
+        db.create_table(
+            "CREATE TABLE IF NOT EXISTS ks_temp_table ("
+            " serving_table_id INT NOT NULL PRIMARY KEY,"
+            " company_detail_id INT NOT NULL,"
+            " order_type TINYINT NOT NULL,"
+            " seq INT NOT NULL,"
+            " container_mode VARCHAR(10) NULL,"
+            " container_value DECIMAL(10,2) NOT NULL DEFAULT 0,"
+            " customer_name VARCHAR(100) NOT NULL DEFAULT '',"
+            " customer_phone VARCHAR(20) NOT NULL DEFAULT '',"
+            " opened DATETIME NULL,"
+            " KEY company_type (company_detail_id, order_type)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        )
         _schema_ready = True
 
 
@@ -80,18 +100,27 @@ def _natural(text: str):
 
 # ------------------------------------------------------------------ tables --
 
-def list_tables(company_id: int, include_inactive: bool = False) -> list[dict]:
+def list_tables(company_id: int, include_inactive: bool = False, include_temp: bool = True) -> list[dict]:
+    """The restaurant's tables. Open pickup / delivery orders (temporary tables) come first."""
     ensure_schema()
     sql = (
         "SELECT T.serving_table_id AS id, T.serving_table_name AS name, T.active, "
-        f"COALESCE(A.area, '{DEFAULT_AREA}') AS area, COALESCE(A.sort_order, 0) AS sort_order "
+        f"COALESCE(A.area, '{DEFAULT_AREA}') AS area, COALESCE(A.sort_order, 0) AS sort_order, "
+        "X.order_type AS temp_type, X.seq AS temp_seq "
         "FROM serving_table T LEFT JOIN ks_table_area A ON A.serving_table_id = T.serving_table_id "
+        "LEFT JOIN ks_temp_table X ON X.serving_table_id = T.serving_table_id "
         "WHERE T.company_detail_id = %s"
     )
     if not include_inactive:
         sql += " AND T.active = 1"
+    if not include_temp:
+        sql += " AND X.serving_table_id IS NULL"
     rows = db.fetch_all(sql, (company_id,))
-    rows.sort(key=lambda r: (r["area"] == DEFAULT_AREA, r["area"].lower(), _natural(r["name"])))
+    for r in rows:
+        r["temp"] = bool(r["temp_type"])
+        if r["temp"]:
+            r["area"] = TEMP_AREAS[r["temp_type"]]
+    rows.sort(key=lambda r: (not r["temp"], r["area"] == DEFAULT_AREA, r["area"].lower(), r["temp_seq"] or 0, _natural(r["name"])))
     return rows
 
 
@@ -155,8 +184,13 @@ def create_tables(company_id: int, area: str, spec: str) -> list[str]:
     return names
 
 
+def _not_temp(table: dict) -> None:
+    if table.get("temp"):
+        raise ValidationError(f"{table['name']} is a pickup / delivery order, not a table. It disappears by itself once it is settled.")
+
+
 def update_table(company_id: int, table_id: int, name: str, area: str, active: bool) -> None:
-    get_table(company_id, table_id, active_only=False)
+    _not_temp(get_table(company_id, table_id, active_only=False))
     name = (name or "").strip()
     if not name or len(name) > NAME_MAX:
         raise ValidationError(f"Table name must be 1 to {NAME_MAX} characters.")
@@ -175,6 +209,7 @@ def update_table(company_id: int, table_id: int, name: str, area: str, active: b
 
 def delete_table(company_id: int, table_id: int) -> None:
     t = get_table(company_id, table_id, active_only=False)
+    _not_temp(t)
     used = db.fetch_value(
         "SELECT (SELECT COUNT(*) FROM table_order WHERE serving_table_id = %s) + "
         "(SELECT COUNT(*) FROM bill WHERE serving_table_id = %s AND company_detail_id = %s) AS n",
@@ -185,6 +220,136 @@ def delete_table(company_id: int, table_id: int) -> None:
     with db.transaction() as cur:
         cur.execute("DELETE FROM ks_table_area WHERE serving_table_id = %s", (table_id,))
         cur.execute("DELETE FROM serving_table WHERE serving_table_id = %s AND company_detail_id = %s", (table_id, company_id))
+
+
+# ------------------------------------------------- pickup / delivery orders --
+
+def temp_info(table_id: int) -> dict | None:
+    """The pickup / delivery details of a temporary table, or None for a real table."""
+    ensure_schema()
+    row = db.fetch_one(
+        "SELECT order_type, container_mode, container_value, customer_name, customer_phone "
+        "FROM ks_temp_table WHERE serving_table_id = %s", (table_id,))
+    if not row:
+        return None
+    return {
+        "type": "pickup" if row["order_type"] == 2 else "delivery",
+        "order_type": row["order_type"],
+        "label": TEMP_AREAS[row["order_type"]],
+        "container_mode": row["container_mode"] or None,
+        "container_value": float(row["container_value"] or 0),
+        "customer_name": row["customer_name"] or "",
+        "customer_phone": row["customer_phone"] or "",
+    }
+
+
+def _parse_container(order_type: int, raw) -> tuple[str | None, Decimal]:
+    """Container charge of a pickup / delivery order, checked like on a quick bill."""
+    if not isinstance(raw, dict) or not raw.get("enabled"):
+        return None, Decimal("0")
+    mode = raw.get("mode")
+    try:
+        value = Decimal(str(raw.get("value") or 0))
+    except Exception:  # noqa: BLE001 - any non-number
+        value = None
+    if mode not in ("percent", "amount"):
+        raise ValidationError("Choose % or a fixed amount for container charges.")
+    if value is None or value < 0 or not value.is_finite():
+        raise ValidationError("Container charge must be zero or more.")
+    if mode == "percent" and value > 100:
+        raise ValidationError("Container charge cannot be more than 100%.")
+    if mode == "amount" and value > 100000:
+        raise ValidationError("Container charge is too large.")
+    return mode, value.quantize(Decimal("0.01"))
+
+
+def _open_temp_table(company_id: int, order_type: int, container: tuple, customer: tuple) -> int:
+    """A free temporary table for a new pickup / delivery order: a hidden one is reused, otherwise
+    "Pickup N" / "Delivery N" is created. Call while holding the company's KOT lock."""
+    prefix = TEMP_AREAS[order_type]
+    moment = now()
+    free = db.fetch_all(
+        "SELECT X.serving_table_id AS id, X.seq FROM ks_temp_table X "
+        "JOIN serving_table T ON T.serving_table_id = X.serving_table_id "
+        "WHERE X.company_detail_id = %s AND X.order_type = %s AND T.active = 0 "
+        "AND NOT EXISTS (SELECT 1 FROM table_order K WHERE K.serving_table_id = X.serving_table_id "
+        "AND K.active = 1 AND K.kot_status IN (0, 1)) ORDER BY X.seq",
+        (company_id, order_type),
+    )
+    values = (container[0], container[1], customer[0], customer[1][:20], moment)
+    if free:
+        table_id = free[0]["id"]
+        with db.transaction() as cur:
+            cur.execute("UPDATE serving_table SET active = 1, billing_status = 2, updated = %s WHERE serving_table_id = %s",
+                        (moment, table_id))
+            cur.execute("UPDATE ks_temp_table SET container_mode = %s, container_value = %s, customer_name = %s, "
+                        "customer_phone = %s, opened = %s WHERE serving_table_id = %s", (*values, table_id))
+        return table_id
+    taken = {t["name"].lower() for t in list_tables(company_id, include_inactive=True)}
+    seq = (db.fetch_value("SELECT MAX(seq) AS m FROM ks_temp_table WHERE company_detail_id = %s AND order_type = %s",
+                          (company_id, order_type)) or 0) + 1
+    while f"{prefix} {seq}".lower() in taken:   # a real table already has that name
+        seq += 1
+    with db.transaction() as cur:
+        cur.execute(
+            "INSERT INTO serving_table (serving_table_name, company_detail_id, billing_status, active, created, updated) "
+            "VALUES (%s, %s, 2, 1, %s, %s)", (f"{prefix} {seq}", company_id, moment, moment))
+        table_id = cur.lastrowid
+        cur.execute("INSERT INTO ks_table_area (serving_table_id, area) VALUES (%s, %s)", (table_id, prefix))
+        cur.execute("INSERT INTO ks_temp_table (serving_table_id, company_detail_id, order_type, seq, container_mode, "
+                    "container_value, customer_name, customer_phone, opened) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (table_id, company_id, order_type, seq, *values))
+    return table_id
+
+
+def start_takeaway(company_id: int, user_id: int, payload) -> dict:
+    """New Bill, Pickup / Delivery, "KOT & Print": the items go to the kitchen as the first KOT of a
+    new temporary table, which then shows on the Table View until its bill is settled."""
+    if not isinstance(payload, dict):
+        raise ValidationError("The order was not sent correctly. Please reload the page.")
+    order_type = TEMP_TYPES.get(str(payload.get("order_type") or ""))
+    if not order_type:
+        raise ValidationError("KOT orders from New Bill are for Pickup or Delivery. Use the Table View for dine-in.")
+    items = payload.get("items")
+    if not items:
+        raise ValidationError("Add at least one item.")
+    _parse_new_items(company_id, items)            # check everything before a table is opened
+    container = _parse_container(order_type, payload.get("container"))
+    customer = _customer(payload)
+    with db.named_lock(f"khatashop_temp_{company_id}"):
+        table_id = _open_temp_table(company_id, order_type, container, customer)
+    try:
+        result = add_kot(company_id, table_id, user_id, items, print_kot=True)
+    except BaseException:
+        release_if_done(company_id, table_id)       # nothing was saved: hide the table again
+        raise
+    table = get_table(company_id, table_id)
+    log.info("%s order opened as table %s by user %s", TEMP_AREAS[order_type], table["name"], user_id)
+    return {"table_id": table_id, "table_name": table["name"], **result}
+
+
+def release_if_done(company_id: int, table_id: int, cur=None) -> bool:
+    """Hides a pickup / delivery table once nothing is open on it any more. Returns True when hidden."""
+    ensure_schema()
+    sql_open = ("SELECT COUNT(*) AS n FROM table_order WHERE company_detail_id = %s AND serving_table_id = %s "
+                "AND active = 1 AND kot_status IN (0, 1)")
+    if cur is None:
+        if not db.fetch_value("SELECT COUNT(*) AS n FROM ks_temp_table WHERE serving_table_id = %s", (table_id,), 0):
+            return False
+        if db.fetch_value(sql_open, (company_id, table_id), 0):
+            return False
+        db.execute("UPDATE serving_table SET active = 0, billing_status = 1, updated = %s WHERE serving_table_id = %s",
+                   (now(), table_id))
+        return True
+    cur.execute("SELECT COUNT(*) AS n FROM ks_temp_table WHERE serving_table_id = %s", (table_id,))
+    if not cur.fetchone()["n"]:
+        return False
+    cur.execute(sql_open, (company_id, table_id))
+    if cur.fetchone()["n"]:
+        return False
+    cur.execute("UPDATE serving_table SET active = 0, billing_status = 1, updated = %s WHERE serving_table_id = %s",
+                (now(), table_id))
+    return True
 
 
 # ------------------------------------------------------------------- board --
@@ -218,7 +383,7 @@ def board(company_id: int) -> list[dict]:
     areas: "OrderedDict[str, list]" = OrderedDict()
     for t in tables:
         o = orders.get(t["id"])
-        tile = {"id": t["id"], "name": t["name"], "status": "blank", "minutes": None, "amount": 0.0, "items": 0}
+        tile = {"id": t["id"], "name": t["name"], "status": "blank", "minutes": None, "amount": 0.0, "items": 0, "temp": t["temp"]}
         if o:
             tile["status"] = _status(o)
             tile["minutes"] = max(0, int((moment - o["since"]).total_seconds() // 60)) if o["since"] else None
@@ -254,7 +419,14 @@ def _open_orders(company_id: int, table_id: int) -> list[dict]:
 def order_state(company_id: int, table_id: int) -> dict:
     """Everything the table screen needs: KOTs with their lines, the bill (if printed) and totals."""
     ensure_schema()
-    table = get_table(company_id, table_id)
+    try:
+        table = get_table(company_id, table_id)
+    except NotFoundError:
+        # a pickup / delivery order that was just settled or cancelled: its table is hidden now,
+        # and the answer to that last action still needs its (empty) state
+        if not temp_info(table_id):
+            raise
+        table = get_table(company_id, table_id, active_only=False)
     kots = _open_orders(company_id, table_id)
     lines = []
     if kots:
@@ -286,6 +458,7 @@ def order_state(company_id: int, table_id: int) -> dict:
     moment = now()
     return {
         "table": {"id": table["id"], "name": table["name"], "area": table["area"]},
+        "takeaway": temp_info(table_id),
         "status": _status(o) if kots else "blank",
         "since_minutes": int((moment - kots[0]["created"]).total_seconds() // 60) if kots and kots[0]["created"] else None,
         "kots": [
@@ -400,6 +573,7 @@ def void_line(company_id: int, table_id: int, detail_id: int) -> None:
             cur.execute("UPDATE table_order SET create_bill = 0 WHERE company_detail_id = %s AND serving_table_id = %s AND active = 1 AND kot_status IN (0, 1)",
                         (company_id, table_id))
         _drop_bill_if_empty(cur, company_id, table_id, kot["bill_id"])
+        release_if_done(company_id, table_id, cur)
 
 
 def _drop_bill_if_empty(cur, company_id: int, table_id: int, bill_id: int) -> None:
@@ -472,17 +646,27 @@ def print_bill(company_id: int, table_id: int, user_id: int, payload) -> dict:
             raise ValidationError("There is nothing on this table to bill.")
         lines = [billing.BillLine(item_id=l["item_id"], name=l["name"], rate=Decimal(str(l["rate"])), quantity=l["quantity"],
                                   gst_percent=Decimal(str(l["gst"]))) for l in merged.values()]
-        totals = billing.calculate(lines, service_percent)
+        takeaway = state["takeaway"]   # pickup / delivery: its order type and container charge go on the bill
+        container_mode = takeaway["container_mode"] if takeaway else None
+        container_value = Decimal(str(takeaway["container_value"])) if takeaway else Decimal("0")
+        totals = billing.calculate(lines, service_percent, container_mode, container_value)
         moment = now()
         session_year, quarter = financial_period(moment.date())
+        service_cost = totals.service_cost
+        has_container_col = db.column_exists("bill", "container_charges")
+        if totals.container_charges and not has_container_col:
+            service_cost += totals.container_charges   # older databases: keep the money on the bill
         values = {
             "cgst": str(totals.cgst), "sgst": str(totals.sgst), "total_quantity": str(totals.total_quantity),
-            "total": totals.grand_total, "service_cost": totals.service_cost, "billing_date": moment.date(),
+            "total": totals.grand_total, "service_cost": service_cost, "billing_date": moment.date(),
             "customer_name": customer_name, "customer_mb_no": phone, "counter_no": user_id,
             "financial_quarter": quarter, "financial_session": session_year,
-            "payment_mode_id": mode_id, "serving_table_id": table_id, "order_placement_type": 1,
+            "payment_mode_id": mode_id, "serving_table_id": table_id,
+            "order_placement_type": takeaway["order_type"] if takeaway else 1,
             "active": 1 if paid else 2, "updated": moment,
         }
+        if has_container_col:
+            values["container_charges"] = totals.container_charges
         existing = state["bill"]
         with bill_model.bill_no_lock(company_id):
             with db.transaction() as cur:
@@ -507,6 +691,8 @@ def print_bill(company_id: int, table_id: int, user_id: int, payload) -> dict:
                     "WHERE company_detail_id = %s AND serving_table_id = %s AND active = 1 AND kot_status IN (0, 1)",
                     (bill_id, 0 if paid else 1, moment, company_id, table_id),
                 )
+                if paid:
+                    release_if_done(company_id, table_id, cur)
     log.info("Table %s bill %s %s by user %s: %s", table_id, bill_no, "printed and settled" if paid else "printed", user_id, totals.grand_total)
     return {"bill_id": bill_id, "bill_no": bill_no, "total": float(totals.grand_total), "settled": paid}
 
@@ -537,6 +723,7 @@ def settle(company_id: int, table_id: int, payment_mode_id, user_id: int = 0) ->
                 raise ValidationError("This bill was already settled on another screen.")
             cur.execute("UPDATE table_order SET active = 0, updated = %s WHERE company_detail_id = %s AND serving_table_id = %s AND active = 1 AND kot_status IN (0, 1)",
                         (moment, company_id, table_id))
+            release_if_done(company_id, table_id, cur)   # a pickup / delivery order leaves the Table View
     log.info("Table %s bill %s settled%s", table_id, bill["bill_no"], " (part payment)" if split_mode else "")
     return {"bill_id": bill["id"], "bill_no": bill["bill_no"], "total": bill["total"], "part": bool(split_mode)}
 
@@ -565,6 +752,8 @@ def move(company_id: int, from_id: int, to_id: int) -> str:
     target = get_table(company_id, to_id)
     if from_id == to_id:
         raise ValidationError("Choose a different table.")
+    if source["temp"] or target["temp"]:
+        raise ValidationError("Pickup and delivery orders cannot be moved to or from a table.")
     if not _open_orders(company_id, from_id):
         raise ValidationError(f"Table {source['name']} has no running order to move.")
     if _open_orders(company_id, to_id):
@@ -593,6 +782,7 @@ def cancel(company_id: int, table_id: int) -> None:
         cur.execute(f"DELETE FROM table_order WHERE table_order_id IN ({marks})", ids)
         for bill_id in {k["bill_id"] for k in kots if k["bill_id"]}:
             _drop_bill_if_empty(cur, company_id, table_id, bill_id)
+        release_if_done(company_id, table_id, cur)
     log.info("Running order on table %s cancelled (%s KOTs)", table_id, len(ids))
 
 

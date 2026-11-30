@@ -12,8 +12,8 @@
     <button class="icon-btn" type="button" data-toggle-cats title="Show / hide categories" aria-label="Show or hide categories" aria-pressed="false">{{ icon('menu', 18) }}</button>
     <img class="pos-logo" src="{{ brand_logo() }}" alt="{{ company.name }}">
     <div class="pos-title">
-      <h1>Table {{ table.name }}</h1>
-      <span>{{ table.area }} · {{ company.name }}</span>
+      <h1>{% if state.takeaway %}{{ table.name }}{% else %}Table {{ table.name }}{% endif %}</h1>
+      <span>{% if state.takeaway %}{{ state.takeaway.label }} order{% else %}{{ table.area }}{% endif %} · {{ company.name }}</span>
     </div>
     <label class="search pos-search">
       {{ icon('search', 15) }}
@@ -53,7 +53,7 @@
         <span class="muted small" id="to-since"></span>
         <span class="muted small" id="to-billno"></span>
         <span class="to-tools">
-          <button type="button" class="icon-btn" id="to-move" title="Move order to another table">{{ icon('external', 16) }}</button>
+          <button type="button" class="icon-btn" id="to-move" title="Move order to another table"{% if state.takeaway %} hidden{% endif %}>{{ icon('external', 16) }}</button>
           {% if can_manage %}<button type="button" class="icon-btn danger" id="to-cancel" title="Cancel this order">{{ icon('trash', 16) }}</button>{% endif %}
         </span>
       </div>
@@ -89,6 +89,7 @@
         <span id="t-service">₹0.00</span>
       </div>
       {% endif %}
+      <div class="tot-row" id="row-container" hidden><span>Container <small class="muted" id="t-container-rule"></small></span><span id="t-container">₹0.00</span></div>
       <div class="tot-row" id="row-roundoff" hidden><span>Round off</span><span id="t-roundoff">₹0</span></div>
       <div class="grand"><span>Grand Total</span><strong id="t-grand">₹0.00</strong></div>
 

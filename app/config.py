@@ -60,12 +60,19 @@ DEFAULTS = {
         "kpusers_organization_by_company": {"6": ["kailash-parvatam"], "8": ["ogi-kailash-parbat"], "9": ["skp-kailash-parvatam"]},
     },
     "legacy_api": {
-        # Old app-facing URLs not yet rebuilt in Python are forwarded here unchanged.
+        # Forward to the old Laravel backend: URLs not rebuilt in Python, and everything while jwt_secret is empty.
         "enabled": True,
         "base_url": "http://127.0.0.1:8000",
         "timeout_seconds": 30,
         # Public address used in links returned to the apps (image / PDF URLs), as in the PHP APP_URL.
         "public_base_url": "https://api.khatashop.com",
+        # Login tokens of the apps, as in Laravel's .env: JWT_SECRET and JWT_TTL (minutes).
+        "jwt_secret": "",
+        "jwt_ttl": 52560000,
+        # false = do not really send SMS (testing)
+        "sms_enabled": True,
+        # Laravel's "public" disk (storage/app/public); empty = next to the uploads folder
+        "public_disk_dir": "",
     },
     "logging": {
         "level": "INFO",

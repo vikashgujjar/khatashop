@@ -46,6 +46,7 @@
       </select>
     </label>
   </div>
+  {% include "staff/_access.html" %}
   <div class="form-actions">
     <a class="btn btn-ghost" href="{{ url_for('staff.index') }}">Cancel</a>
     <button class="btn btn-primary" type="submit">{{ icon('check', 16) }} {{ 'Save' if person else 'Create login' }}</button>

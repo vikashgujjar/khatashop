@@ -152,23 +152,24 @@ def payment_mode_delete(company_id, mode_id):
 # ------------------------------------------------------------------- staff --
 
 def _staff_form(rest: dict, person: dict | None):
-    form = dict(person) if person else {"user_type": 8, "active": 1}
+    from ..models import user_access
+    from .staff import form_values, save_login
+
+    form = form_values(person, 8)
     errors = {}
     if request.method == "POST":
-        form = request.form.to_dict()
         try:
-            data = staff.validate(request.form, person["id"] if person else None, require_password=person is None)
+            data = save_login(rest["id"], person, g.user)
             if person is None:
-                staff.create(rest["id"], data)
                 flash(f"Login created for {data['name']}. They can sign in with {data['email']}.", "success")
             else:
-                staff.update(rest["id"], person["id"], data)
                 flash(f"{data['name']} saved." + (" Password changed." if data["password"] else ""), "success")
             return redirect(url_for("admin.restaurant", company_id=rest["id"]) + "#staff")
         except ValidationError as exc:
             errors = exc.errors or {"_": exc.message}
             flash(exc.message, "error")
-    return render_template("admin/staff_form.html", rest=rest, person=person, form=form, errors=errors, roles=staff.ROLES), (422 if errors else 200)
+    return render_template("admin/staff_form.html", rest=rest, person=person, form=form, errors=errors, roles=staff.ROLES,
+                           **user_access.form_context(person, form, False)), (422 if errors else 200)
 
 
 @bp.route("/restaurants/<int:company_id>/staff/new", methods=["GET", "POST"])

@@ -33,6 +33,18 @@ orders and bills than any local copy, and the local copy contains test data.
    mysql -u <db_user> -p <database_name> < 003_recommended_fixes.sql
    ```
 
+   **Pickup / delivery orders with KOT** (needed by the Table View; adds one table):
+
+   ```
+   mysql -u <db_user> -p <database_name> < 006_pickup_delivery_kot.sql
+   ```
+
+   **Per-user page access** (Staff Logins > Page access; adds one table):
+
+   ```
+   mysql -u <db_user> -p <database_name> < 007_user_access.sql
+   ```
+
 4. **Create your super admin on the server** (from the `khatashop_python` folder; pick a new strong password)
 
    ```

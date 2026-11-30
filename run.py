@@ -251,10 +251,12 @@ def run_check() -> None:
             sys.exit(1)
     print(f"Database OK: {cfg['database']['name']} on {cfg['database']['host']} (server {version}, {bills} bills)")
     if missing:
-        print(f"App tables MISSING: {', '.join(missing)}\n  Run deploy/001_khatashop_python_tables.sql on this database "
+        print(f"App tables MISSING: {', '.join(missing)}\n  Run deploy/001_khatashop_python_tables.sql"
+              + (" and deploy/006_pickup_delivery_kot.sql" if "ks_temp_table" in missing else "")
+              + (" and deploy/007_user_access.sql" if "ks_user_access" in missing else "") + " on this database "
               "(auto_create_tables is " + ("on" if cfg["database"].get("auto_create_tables") else "off") + ").", file=sys.stderr)
     else:
-        print("App tables OK: all 8 ks_ tables present")
+        print(f"App tables OK: all {len(db.APP_TABLES)} ks_ tables present")
     upl = Path(cfg["uploads"]["base_dir"])
     print(f"Uploads folder: {upl} ({'found' if upl.is_dir() else 'will be created on first upload'})")
     from app.core import passwords

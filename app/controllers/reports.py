@@ -11,20 +11,22 @@ from .helpers import company_id
 
 bp = Blueprint("reports", __name__, url_prefix="/reports")
 MAX_DAYS = 3 * 366
-INVENTORY_REPORTS = {"ingredient_stock", "item_consumption"}
 
 
 def can_view(kind: str) -> bool:
-    from ..roles import allowed
-    if kind == "online_orders":
-        return allowed("online")
-    return kind not in INVENTORY_REPORTS or allowed("inventory")
+    """Role rules, or the reports an admin ticked for this login (Staff Logins > Page access)."""
+    from ..roles import report_allowed
+    return report_allowed(kind)
 
 
 def _params():
     kind = request.args.get("type", "daily")
     if not can_view(kind):
-        kind = "daily"
+        # a report this login may not see: open the first one it may see instead
+        kind = next((k for k in report.REPORTS if can_view(k)), None)
+        if kind is None:
+            from ..errors import ForbiddenError
+            raise ForbiddenError("No reports are assigned to your login. Ask your outlet admin.")
     # Every report opens on the current quarter; the quarterly / yearly comparison opens on 3 financial years.
     t = today()
     default = (report.default_start(kind, t), t) if kind == "period_sales" else "this_quarter"

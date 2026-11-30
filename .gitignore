@@ -10,3 +10,5 @@ db_config.json
 *.key
 *.uploading
 logs/
+db_config.before_*.json
+reports/

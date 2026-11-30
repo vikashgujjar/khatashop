@@ -1,0 +1,60 @@
+{# "Page access" of a staff login. Needs the variables of user_access.form_context(). #}
+<fieldset class="access-box" id="access-box" data-defaults='{{ access_defaults|tojson }}'>
+  <legend>{{ icon('eye', 15) }} Page access</legend>
+  {% if access_locked %}
+    <p class="muted small">You cannot change your own access. Another admin or the super admin can.</p>
+  {% endif %}
+  <div class="access-mode" role="radiogroup" aria-label="Page access">
+    <label><input type="radio" name="access_mode" value="role" {% if access_mode != 'custom' %}checked{% endif %} {% if access_locked %}disabled{% endif %}>
+      <span><strong>Same as the role</strong><small>The pages every <span id="access-role-name">{{ role_names.get((form.user_type|int) if (form.user_type|string).lstrip('-').isdigit() else 8, 'staff') }}</span> can open.</small></span></label>
+    <label><input type="radio" name="access_mode" value="custom" {% if access_mode == 'custom' %}checked{% endif %} {% if access_locked %}disabled{% endif %}>
+      <span><strong>Choose pages for this login</strong><small>Only the pages and reports ticked below.</small></span></label>
+  </div>
+
+  <div class="access-lists" id="access-lists">
+    <div>
+      <h4>Pages</h4>
+      {% for key, label, hint in access_pages %}
+        <label class="access-item" title="{{ hint }}"><input type="checkbox" name="access" value="{{ key }}" {% if key in access_current %}checked{% endif %}>
+          <span>{{ label }}<small>{{ hint }}</small></span></label>
+      {% endfor %}
+    </div>
+    <div>
+      <h4>Reports <span class="access-all"><button type="button" class="link-btn" data-reports="all">All</button> · <button type="button" class="link-btn" data-reports="none">None</button></span></h4>
+      {% for kind, label in access_reports %}
+        <label class="access-item"><input type="checkbox" name="access" value="report:{{ kind }}" {% if ('report:' ~ kind) in access_current %}checked{% endif %}>
+          <span>{{ label }}</span></label>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="hint small">Turned-off modules of the restaurant stay hidden whatever is ticked. Changes apply on the user's next click.</p>
+</fieldset>
+<script>
+(function () {
+  "use strict";
+  const box = document.getElementById("access-box");
+  const defaults = JSON.parse(box.dataset.defaults);
+  const roleSelect = box.closest("form").querySelector("select[name=user_type]");
+  const boxes = () => Array.from(box.querySelectorAll("input[name=access]"));
+  const locked = {{ 'true' if access_locked else 'false' }};
+  function mode() { return (box.querySelector("input[name=access_mode]:checked") || {}).value; }
+  function sync() {
+    const custom = mode() === "custom" && !locked;
+    if (!custom && mode() === "role") {   // show what the role allows
+      const keys = new Set(defaults[roleSelect.value] || []);
+      boxes().forEach((b) => { b.checked = keys.has(b.value); });
+    }
+    boxes().forEach((b) => { b.disabled = !custom; });
+    box.classList.toggle("is-custom", custom);
+    const name = roleSelect.selectedOptions[0];
+    if (name) document.getElementById("access-role-name").textContent = name.textContent.trim();
+  }
+  box.querySelectorAll("input[name=access_mode]").forEach((r) => r.addEventListener("change", sync));
+  roleSelect.addEventListener("change", sync);
+  box.querySelectorAll("[data-reports]").forEach((btn) => btn.addEventListener("click", () => {
+    if (mode() !== "custom" || locked) return;
+    boxes().filter((b) => b.value.startsWith("report:")).forEach((b) => { b.checked = btn.dataset.reports === "all"; });
+  }));
+  sync();
+})();
+</script>

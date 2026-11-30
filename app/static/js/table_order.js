@@ -58,9 +58,15 @@
     const sel = $("service-mode");
     const pct = sel ? Number(sel.selectedOptions[0].dataset.percent || 0) : 0;
     const service = roundHalfUp((subtotal * pct) / 100 / 100) * 100;
-    const exact = subtotal + half * 2 + service;
+    // Pickup / delivery: the container charge chosen on New Bill (same rule as the server).
+    const t = state.takeaway;
+    let container = 0;
+    if (t && t.container_mode && subtotal > 0) {
+      container = t.container_mode === "percent" ? roundHalfUp((subtotal * t.container_value) / 100) : roundHalfUp(t.container_value * 100);
+    }
+    const exact = subtotal + half * 2 + service + container;
     const grand = KS.roundRupee(exact);
-    return { subtotal, half, gst: half * 2, service, count, grand, roundOff: grand - exact };
+    return { subtotal, half, gst: half * 2, service, container, count, grand, roundOff: grand - exact };
   }
 
   // ---- Rendering -----------------------------------------------------------
@@ -175,8 +181,11 @@
     s.className = "to-status " + state.status;
     $("to-since").textContent = state.since_minutes != null ? state.since_minutes + " min" : "";
     $("to-billno").textContent = state.bill ? "Bill " + state.bill.bill_no : "";
-    if (state.bill && !$("customer-name").value) $("customer-name").value = state.bill.customer_name || "";
-    if (state.bill && !$("customer-phone").value) $("customer-phone").value = state.bill.customer_mb_no || "";
+    // the customer from the printed bill, or the one entered on New Bill for a pickup / delivery order
+    const who = state.bill ? { name: state.bill.customer_name, phone: state.bill.customer_mb_no }
+      : state.takeaway ? { name: state.takeaway.customer_name, phone: state.takeaway.customer_phone } : null;
+    if (who && !$("customer-name").value) $("customer-name").value = who.name || "";
+    if (who && !$("customer-phone").value) $("customer-phone").value = who.phone || "";
   }
 
   function renderTotals() {
@@ -187,6 +196,12 @@
     $("t-sgst").textContent = "₹" + rupees(t.half);
     $("t-gst").textContent = "₹" + rupees(t.gst);
     if ($("t-service")) $("t-service").textContent = "₹" + rupees(t.service);
+    const ta = state.takeaway;
+    $("row-container").hidden = !(ta && ta.container_mode);
+    if (ta && ta.container_mode) {
+      $("t-container").textContent = "₹" + rupees(t.container);
+      $("t-container-rule").textContent = ta.container_mode === "percent" ? "(" + ta.container_value + "%)" : "";
+    }
     $("t-grand").textContent = "₹" + rupees(t.grand);
     if ($("row-roundoff")) { $("row-roundoff").hidden = t.roundOff === 0; $("t-roundoff").textContent = KS.signedRupees(t.roundOff); }
 
@@ -211,7 +226,7 @@
       $("pay-part").classList.toggle("active", parts.length > 0);
     }
     renderParts(parts, due);
-    $("to-move").disabled = busy || !hasSent;
+    $("to-move").disabled = busy || !hasSent || !!state.takeaway;
     if ($("to-cancel")) $("to-cancel").disabled = busy || !hasSent;
   }
 

@@ -63,7 +63,7 @@ def order(table_id):
         "tables/order.html",
         company=company_model.get(cid),
         table=table,
-        all_tables=tables.list_tables(cid),
+        all_tables=tables.list_tables(cid, include_temp=False),
         categories=categories,
         payment_modes=payment.payment_modes(cid),
         service_modes=payment.service_modes(cid),
@@ -92,6 +92,21 @@ def kot(table_id):
     ids = result["print_kot_ids"]
     print_url = url_for("tables.kot_print", ids=",".join(map(str, ids)), embed=1) if ids else None
     return _with_state(table_id, print_url=print_url)
+
+
+@bp.route("/api/takeaway/kot", methods=["POST"])
+@outlet_required
+def takeaway_kot():
+    """New Bill, Pickup / Delivery: sends the items to the kitchen and opens the order on the Table View."""
+    result = tables.start_takeaway(company_id(), user_id(), _json_body())
+    ids = result["print_kot_ids"]
+    return jsonify({
+        "ok": True,
+        "table_id": result["table_id"],
+        "table_name": result["table_name"],
+        "table_url": url_for("tables.order", table_id=result["table_id"]),
+        "print_url": url_for("tables.kot_print", ids=",".join(map(str, ids)), embed=1) if ids else None,
+    }), 201
 
 
 @bp.route("/api/tables/<int:table_id>/void", methods=["POST"])
@@ -206,7 +221,7 @@ def manage():
         except ValidationError as exc:
             errors = exc.errors or {"names": exc.message}
             flash(exc.message, "error")
-    all_tables = tables.list_tables(cid, include_inactive=True)
+    all_tables = tables.list_tables(cid, include_inactive=True, include_temp=False)
     areas = sorted({t["area"] for t in all_tables}) or [tables.DEFAULT_AREA]
     return render_template("tables/manage.html", tables=all_tables, areas=areas, form=form, errors=errors), (422 if errors else 200)
 

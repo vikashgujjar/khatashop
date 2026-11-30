@@ -92,6 +92,7 @@ BLUEPRINT_ACCESS = {
 ENDPOINT_ACCESS = {
     "tables.kitchen": "kitchen", "tables.kitchen_json": "kitchen", "tables.kitchen_ready": "kitchen",
     "bills.create": "billing", "bills.store": "billing", "bills.setup_payment_options": "billing",
+    "tables.takeaway_kot": "billing",
     "tables.manage": "admin_tables", "tables.manage_update": "admin_tables", "tables.manage_delete": "admin_tables",
 }
 # generic CRUD resources and inventory notes have their own keys
@@ -114,8 +115,33 @@ def allowed(key: str, user: dict | None = None) -> bool:
         return False
     if user.get("role") == "super":
         return True
+    from .models import user_access
+    chosen = user_access.for_user(user)   # set by an admin for this login, or None (role defaults)
+    if chosen is not None:
+        if key == "reports":
+            return any(k.startswith(user_access.REPORT_PREFIX) for k in chosen)
+        return key in chosen
     ut = user.get("user_type")
     return ut in FULL or ut in ACCESS.get(key, set())
+
+
+def report_allowed(kind: str, user: dict | None = None) -> bool:
+    """May this user open one report? Customised logins: only the reports ticked for them."""
+    from .models import modules, user_access
+
+    user = user if user is not None else (g.get("user") or {})
+    if not user or not modules.access_enabled("reports", user.get("company_id")):
+        return False
+    if user.get("role") == "super":
+        return True
+    chosen = user_access.for_user(user)
+    if chosen is not None:
+        return user_access.REPORT_PREFIX + kind in chosen
+    if not allowed("reports", user):
+        return False
+    if kind == "online_orders":
+        return allowed("online", user)
+    return kind not in ("ingredient_stock", "item_consumption") or allowed("inventory", user)
 
 
 def check_request() -> None:
@@ -174,10 +200,13 @@ def nav_for(user: dict) -> list:
     for group, links in NAV:
         items = []
         for endpoint, label, icon, key in links:
-            if not all(allowed(k, user) for k in key.split("+")):
-                continue
             endpoint, _, qs = endpoint.partition("?")
             query = dict(p.split("=") for p in qs.split("&")) if qs else None
+            if endpoint == "reports.index" and query and query.get("type"):
+                if not report_allowed(query["type"], user):   # each report link: that report's own tick
+                    continue
+            elif not all(allowed(k, user) for k in key.split("+")):
+                continue
             ep, _, resource = endpoint.partition(":")
             url = url_for(ep, resource=resource, **(query or {})) if resource else url_for(ep, **(query or {}))
             items.append({"url": url, "label": label, "icon": icon, "active": _is_active(ep, resource or None, query)})
@@ -194,4 +223,10 @@ def home_endpoint(user: dict) -> str:
     target = {4: "tables.index", 5: "tables.kitchen"}.get(ut, "dashboard.index")
     if target != "dashboard.index" and not allowed("tables" if ut == 4 else "kitchen", user):
         target = "dashboard.index"  # module turned off for this restaurant
+    if target == "dashboard.index" and not allowed("dashboard", user):
+        # access customised without the Dashboard: land on the first page this login may open
+        for _group, links in NAV:
+            for endpoint, _label, _icon, key in links:
+                if "?" not in endpoint and ":" not in endpoint and all(allowed(k, user) for k in key.split("+")):
+                    return endpoint
     return target

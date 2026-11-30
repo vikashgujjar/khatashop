@@ -110,6 +110,7 @@
     $("t-grand").textContent = "₹" + rupees(t.grand);
     if ($("row-roundoff")) { $("row-roundoff").hidden = t.roundOff === 0; $("t-roundoff").textContent = KS.signedRupees(t.roundOff); }
     $("save-bill").disabled = cart.size === 0 || !payMode || state.saving;
+    $("kot-order").disabled = cart.size === 0 || state.saving;
     saveDraft();
   }
 
@@ -160,6 +161,7 @@
     orderButtons.forEach((b) => { const on = b.dataset.order === type; b.classList.toggle("active", on); b.setAttribute("aria-checked", on ? "true" : "false"); });
     const takeaway = type !== "dine_in";
     $("row-container").hidden = !takeaway;
+    $("kot-order").hidden = !takeaway; // pickup / delivery can go to the kitchen first and be billed later
     if (changed) $("container-on").checked = takeaway;
     syncContainer();
   }
@@ -309,6 +311,64 @@
     refresh();
     menu.focusSearch();
   }
+
+  /** Pickup / Delivery, "KOT & Print": the items go to the kitchen and the order waits on the
+   *  Table View ("Pickup 1"), where more items, Print Bill and Settle work like a table. */
+  async function sendKot() {
+    if (state.saving) return;
+    showError("");
+    if (cart.size === 0) { showError("Add at least one item."); return; }
+    const phone = cleanPhone();
+    if (phone && !/^\+?\d{10,14}$/.test(phone)) {
+      $("customer-phone").parentElement.classList.add("invalid");
+      showError("Enter a valid mobile number (10 digits) or leave it empty.");
+      $("customer-phone").focus();
+      return;
+    }
+    const payload = {
+      order_type: state.orderType,
+      items: Array.from(cart, ([item_id, quantity]) => ({ item_id, quantity })),
+      container: { enabled: $("container-on").checked, mode: state.containerMode, value: Number($("container-value").value) || 0 },
+      customer_name: $("customer-name").value.trim(),
+      customer_phone: phone,
+    };
+    const btn = $("kot-order");
+    state.saving = true;
+    btn.classList.add("is-busy");
+    renderTotals();
+    let res, body;
+    try {
+      res = await fetch(root.dataset.kotUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": KS.csrf },
+        body: JSON.stringify(payload),
+        credentials: "same-origin",
+      });
+      body = await res.json().catch(() => ({}));
+    } catch (err) {
+      console.error(err);
+      body = null;
+    }
+    state.saving = false;
+    btn.classList.remove("is-busy");
+    renderTotals();
+    if (!body) { showError("Could not reach the server. Check the connection and try again. Nothing was sent to the kitchen."); return; }
+    if (res.status === 401) {
+      KS.toast("Your session has ended. Please sign in again.", "error");
+      setTimeout(() => (window.location.href = "/login?next=" + encodeURIComponent(location.pathname)), 1200);
+      return;
+    }
+    if (!res.ok || !body.ok) {
+      showError(body.error || "The order could not be sent to the kitchen (error " + res.status + ").");
+      if (body.error_id) console.error("Server error reference:", body.error_id);
+      return;
+    }
+    KS.toast("KOT sent to the kitchen. The order is on the Table View as " + body.table_name + ".", "success", body.table_url, "Open");
+    resetBill(null);
+    const done = () => { location.href = root.dataset.doneUrl; };
+    if (body.print_url) KS.printUrl(body.print_url, done); else setTimeout(done, 600);
+  }
+  $("kot-order").addEventListener("click", sendKot);
 
   $("save-bill").addEventListener("click", () => save());
   document.addEventListener("keydown", (e) => {

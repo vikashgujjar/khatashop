@@ -13,7 +13,7 @@
     <thead><tr><th>SrNo</th><th>Name</th><th>Email (login)</th><th>Contact No.</th><th>Role</th><th>Status</th><th class="actions-col"></th></tr></thead>
     <tbody>{% for p in people %}<tr class="{{ 'row-muted' if not p.active }}">
       <td class="muted">{{ loop.index }}</td><td><strong>{{ p.name }}</strong></td><td>{{ p.email }}</td><td>{{ p.contact_no or '—' }}</td>
-      <td><span class="badge badge-brand">{{ p.role }}</span></td>
+      <td><span class="badge badge-brand">{{ p.role }}</span>{% if p.custom_access %} <span class="badge badge-rose" title="Pages chosen for this login">Custom access</span>{% endif %}</td>
       <td>{% if p.active %}<span class="badge badge-green">Active</span>{% else %}<span class="badge badge-grey">Inactive</span>{% endif %}</td>
       <td class="actions-col"><a class="icon-btn" href="{{ url_for('staff.edit', staff_id=p.id) }}" title="Edit">{{ icon('edit', 16) }}</a></td>
     </tr>{% endfor %}</tbody>

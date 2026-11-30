@@ -69,6 +69,9 @@
     "enabled": true,
     "base_url": "http://127.0.0.1:8000",
     "timeout_seconds": 30,
-    "public_base_url": "https://api.khatashop.com"
+    "public_base_url": "https://api.khatashop.com",
+    "jwt_secret": "",
+    "jwt_ttl": 52560000,
+    "sms_enabled": true
   }
 }

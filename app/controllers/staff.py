@@ -3,12 +3,13 @@ from __future__ import annotations
 import calendar
 from datetime import date
 
-from ..core import Blueprint, flash, redirect, render_template, request, send_file, url_for
+from ..core import Blueprint, flash, g, redirect, render_template, request, send_file, url_for
 
 from .. import db
 from ..errors import ValidationError
 from ..models import company as company_model
 from ..models import staff as staff_model
+from ..models import user_access
 from ..security import outlet_required
 from ..services import excel
 from ..utils import to_int, today
@@ -25,27 +26,51 @@ def index():
     people = staff_model.list_for_company(company_id())
     if role is not None:
         people = [p for p in people if p["user_type"] == role]
+    custom = user_access.customised_ids(company_id())
+    for p in people:
+        p["custom_access"] = p["id"] in custom
     return render_template("staff/index.html", people=people, roles=staff_model.ROLES, role=role)
 
 
-def _form(person):
-    form = dict(person) if person else {"user_type": 2, "active": 1}
-    errors = {}
+def save_login(cid: int, person: dict | None, editor: dict) -> dict:
+    """Creates / updates a staff login and its page access from the posted form. Returns the data."""
+    editing_self = bool(person) and editor.get("role") != "super" and person["id"] == editor.get("id")
+    data = staff_model.validate(request.form, person["id"] if person else None, require_password=person is None)
+    access = None if editing_self else user_access.from_form(request.form)
+    if person is None:
+        staff_id = staff_model.create(cid, data)
+    else:
+        staff_model.update(cid, person["id"], data)
+        staff_id = person["id"]
+    if not editing_self:   # nobody changes their own access (no locking yourself out)
+        user_access.save(cid, staff_id, access, editor.get("id") or 0)
+    return data
+
+
+def form_values(person: dict | None, default_role: int) -> dict:
+    """The form's values: from the login, or posted back (with the ticked access) after an error."""
     if request.method == "POST":
         form = request.form.to_dict()
+        form["access_list"] = request.form.getlist("access")
+        return form
+    return dict(person) if person else {"user_type": default_role, "active": 1}
+
+
+def _form(person):
+    form = form_values(person, 2)
+    errors = {}
+    if request.method == "POST":
         try:
-            data = staff_model.validate(request.form, person["id"] if person else None, require_password=person is None)
-            if person is None:
-                staff_model.create(company_id(), data)
-                flash(f"Login created for {data['name']}.", "success")
-            else:
-                staff_model.update(company_id(), person["id"], data)
-                flash(f"{data['name']} saved." + (" Password changed." if data["password"] else ""), "success")
+            data = save_login(company_id(), person, g.user)
+            flash((f"Login created for {data['name']}." if person is None else f"{data['name']} saved.")
+                  + (" Password changed." if person and data["password"] else ""), "success")
             return redirect(url_for("staff.index"))
         except ValidationError as exc:
             errors = exc.errors or {"_": exc.message}
             flash(exc.message, "error")
-    return render_template("staff/form.html", person=person, form=form, errors=errors, roles=staff_model.ROLES), (422 if errors else 200)
+    editing_self = bool(person) and g.user.get("role") != "super" and person["id"] == g.user.get("id")
+    return render_template("staff/form.html", person=person, form=form, errors=errors, roles=staff_model.ROLES,
+                           **user_access.form_context(person, form, editing_self)), (422 if errors else 200)
 
 
 @bp.route("/new", methods=["GET", "POST"])

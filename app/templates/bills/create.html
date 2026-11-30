@@ -4,6 +4,7 @@
 {% block body %}
 <div class="pos" id="pos" data-mode="quick" data-initial-order="{{ initial_order }}"
      data-save-url="{{ url_for('bills.store') }}"
+     data-kot-url="{{ url_for('tables.takeaway_kot') }}"
      data-receipt-url="{{ url_for('bills.show', bill_id=0) }}"
      data-done-url="{{ url_for('tables.index') }}">
 
@@ -124,7 +125,12 @@
       </div>
       <div class="tot-row" id="row-roundoff" hidden><span>Round off</span><span id="t-roundoff">₹0</span></div>
       <div class="grand"><span>Grand Total</span><strong id="t-grand">₹0.00</strong></div>
-      <button type="button" class="btn btn-primary btn-block save-btn" id="save-bill" disabled>{{ icon('printer', 17) }} Save &amp; Print <kbd>Ctrl ↵</kbd></button>
+      <div class="save-row">
+        <button type="button" class="btn btn-sun save-btn" id="kot-order" hidden disabled
+                title="Send the items to the kitchen. The order then waits on the Table View until its bill is printed and settled.">{{ icon('printer', 16) }} KOT &amp; Print</button>
+        <button type="button" class="btn btn-primary btn-block save-btn" id="save-bill" disabled
+                title="Save and print the final bill now">{{ icon('printer', 17) }} Save &amp; Print <kbd>Ctrl ↵</kbd></button>
+      </div>
       <p class="error-text center" id="cart-error" hidden></p>
     </div>
   </section>
