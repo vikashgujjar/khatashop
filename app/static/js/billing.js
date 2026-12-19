@@ -161,7 +161,9 @@
     orderButtons.forEach((b) => { const on = b.dataset.order === type; b.classList.toggle("active", on); b.setAttribute("aria-checked", on ? "true" : "false"); });
     const takeaway = type !== "dine_in";
     $("row-container").hidden = !takeaway;
-    $("kot-order").hidden = !takeaway; // pickup / delivery can go to the kitchen first and be billed later
+    // pickup / delivery can go to the kitchen first and be billed later (not offline: the desktop app's
+    // offline copy of this screen has no tables, so it leaves data-kot-url empty)
+    $("kot-order").hidden = !takeaway || !root.dataset.kotUrl;
     if (changed) $("container-on").checked = takeaway;
     syncContainer();
   }

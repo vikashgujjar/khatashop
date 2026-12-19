@@ -39,6 +39,15 @@ orders and bills than any local copy, and the local copy contains test data.
    mysql -u <db_user> -p <database_name> < 006_pickup_delivery_kot.sql
    ```
 
+   **Desktop app sync** (two tables; already there if you ran it for the old sync service):
+
+   ```
+   mysql -u <db_user> -p <database_name> < 004_desktop_sync_tables.sql
+   ```
+
+   The desktop app's connector is part of this web app (`/desktop/v1` on the same address): no separate
+   sync service, port or nginx change is needed. In the desktop app leave "Sync service address" empty.
+
    **Per-user page access** (Staff Logins > Page access; adds one table):
 
    ```

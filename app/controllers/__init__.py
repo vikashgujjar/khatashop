@@ -9,6 +9,8 @@ def register_blueprints(app):
         app.register_blueprint(module.bp)
     app.register_blueprint(notes.formula_bp)
     app.register_blueprint(staff.att_bp)
+    from . import desktop_sync
+    app.register_blueprint(desktop_sync.bp)   # /desktop/v1: the desktop app's sync connector
     from . import mobile_api
     app.register_blueprint(mobile_api.bp)
     app.register_blueprint(mobile_api.legacy)  # catch-all for every other old URL: registered last

@@ -71,7 +71,7 @@ def create_app(config_path=None) -> App:
 
     @app.before_request
     def _before():
-        if request.blueprint in ("mobile_api", "legacy_api"):
+        if request.blueprint in ("mobile_api", "legacy_api", "desktop_sync"):
             return  # app-facing API: token auth (checked by the API itself), no browser session / CSRF
         load_user()
         activity.mark()
@@ -80,7 +80,7 @@ def create_app(config_path=None) -> App:
 
     @app.after_request
     def _activity(response):
-        if request.blueprint not in ("mobile_api", "legacy_api", "static"):
+        if request.blueprint not in ("mobile_api", "legacy_api", "desktop_sync", "static"):
             activity.record(response)
         return response
 

@@ -679,6 +679,10 @@ tr:nth-child(2) .rank { background: var(--sun-50); color: var(--sun-700); }
 .r-items th { text-align: left; font-size: 11.5px; padding: 4px 0; border-bottom: 1px dashed #000; }
 .r-items td { padding: 3px 0; vertical-align: top; }
 .r-items .num { text-align: right; padding-left: 6px; white-space: nowrap; }
+/* item name and quantity stand out on the paper */
+.r-items td:first-child:not([colspan]), .r-items td:nth-child(2) { font-weight: 800; font-size: 14px; color: #000; }
+.r-items.kot-items td:first-child:not([colspan]), .r-items.kot-items td:nth-child(2) { font-size: 16px; }
+.r-items .kot-note { font-weight: 400; font-size: 12px; }
 .r-totals { padding: 6px 0; display: grid; gap: 1px; }
 .r-totals div { display: flex; justify-content: space-between; }
 .r-grand { font-size: 15px; font-weight: 800; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 4px 0; margin: 4px 0; }
